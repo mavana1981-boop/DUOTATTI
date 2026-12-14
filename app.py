@@ -383,10 +383,10 @@ DEFAULTS = {
     "nome": "Estudante",
     "data_prova": "2027-03-14",
     "meta_acerto": "80",
-    "meta_leituras_por_aula": "5",      # cada aula deve ser lida 5x
+    "meta_leituras_por_aula": "3",      # cada aula deve ser lida pelo menos 3x
     "data_limite_leituras": "2027-03-10",  # depois disso: só questões e descanso
-    "max_dias_sem_ver": "10",           # nenhuma aula (já iniciada) deve ficar mais que isso sem leitura
-    "novas_por_dia": "2",               # mínimo de aulas novas (1ª leitura) por dia, enquanto houver
+    "max_dias_sem_ver": "10",           # aula iniciada parada há isso ganha 1 vaga de releitura no dia
+    "max_aulas_dia": "3",               # teto: nunca mais que isso de aulas na meta do dia
     "meta_questoes_dia": "60",          # bateria diária obrigatória (mínimo 60)
 }
 
@@ -961,42 +961,41 @@ def _data_cfg(cfg, chave):
         return date.fromisoformat(DEFAULTS[chave])
 
 
-def carga_do_dia(d, n, ult, adiadas, alvo, max_dias, limite, novas_min):
-    """Meta equilibrada de um dia (a mesma regra no plano de hoje e no calendário).
+def carga_do_dia(d, n, ult, adiadas, alvo, max_dias, limite, teto):
+    """Meta de um dia (a mesma regra no plano de hoje e no calendário).
 
-    - releituras: o mínimo, num ritmo constante, para nenhuma aula iniciada passar de `max_dias`
-      sem leitura (agenda pelo prazo de cada aula: última leitura + max_dias);
-    - aulas novas: pelo menos `novas_min` por dia, enquanto houver;
-    - e nunca menos que o ritmo para terminar tudo até a data limite (o que falta ÷ dias).
-    Retorna (meta, aulas que precisam ser relidas hoje — pelo prazo, novas mínimas)."""
+    Regra (dez/2026): prioridade é FECHAR O EDITAL (ler todas as aulas pela 1ª vez) e ler cada aula
+    pelo menos `alvo` vezes (3x), com no máximo `teto` aulas por dia (3) — nunca mais que isso.
+    - enquanto houver aula nova: as vagas do dia vão para aulas novas; só 1 vaga fica para releitura,
+      e só se alguma aula iniciada já chegou a `max_dias` sem leitura;
+    - edital fechado: todas as vagas vão para releituras (quem está há mais tempo sem leitura primeiro).
+    - o dia usa sempre o teto enquanto houver o que ler: adiantar dá folga para fechar as 3 leituras.
+    Retorna (meta, releituras obrigatórias de hoje, aulas novas de hoje)."""
     restante = sum(max(0, alvo - v) for v in n.values())
     dias = (limite - d).days + 1
     if dias <= 0 or not restante:
         return 0, [], 0
-    base = math.ceil(restante / dias)
 
     def fora(i):
         return i in adiadas and d < adiadas[i]
 
-    ativas = sorted((ult[i] + timedelta(days=max_dias), i) for i in n
-                    if 0 < n[i] < alvo and ult.get(i) and not fora(i))
-    novas = min(max(0, novas_min), sum(1 for i in n if n[i] == 0 and not fora(i)))
-    k_max = max(0, min(max_dias, dias - 1))
-    vence = [sum(1 for prazo, _ in ativas if prazo <= d + timedelta(days=k)) for k in range(k_max + 1)]
-    ritmo_rel = max([math.ceil(vence[k] / (k + 1)) for k in range(k_max + 1)] + [0])
-    meta = max(base, ritmo_rel + novas)
-    rel = meta - novas  # vagas de releitura no dia
-    hoje_obrig = max([vence[0]] + [vence[k] - k * rel for k in range(1, k_max + 1)])
-    hoje_obrig = max(0, min(hoje_obrig, rel))
-    return meta, [i for _, i in ativas[:hoje_obrig]], novas
+    disp = [i for i in n if n[i] < alvo and not fora(i)]
+    meta = min(max(1, teto), len(disp))
+    novas_disp = sum(1 for i in disp if n[i] == 0)
+    vencidas = [i for _, i in sorted((ult[i] + timedelta(days=max_dias), i) for i in disp
+                                     if 0 < n[i] and ult.get(i) and ult[i] + timedelta(days=max_dias) <= d)]
+    if novas_disp:
+        vaga_rel = 1 if vencidas and meta > 1 else 0
+        novas = min(novas_disp, meta - vaga_rel)
+        return meta, vencidas[:meta - novas], novas
+    return meta, vencidas[:meta], 0
 
 
 def plano_do_dia():
-    """Meta diária de leituras (5x por aula até a data limite) e a fila de aulas de hoje.
-
-    - meta de hoje = leituras que faltavam no início do dia / dias até a data limite (inclusive hoje)
-    - fila: aula da matéria há mais tempo sem ser vista; aulas já iniciadas perto de
-      completar o máximo de dias sem leitura passam na frente."""
+    """Meta diária de leituras e a fila de aulas de hoje (regra em `carga_do_dia`):
+    fechar o edital primeiro, cada aula lida pelo menos 3x e no máximo 3 aulas por dia.
+    - fila: aulas novas intercalando as matérias (a matéria há mais tempo sem ser vista primeiro);
+      depois do edital fechado, releituras de quem está há mais tempo sem leitura."""
     cfg = configs()
     alvo = max(1, int(cfg_num(cfg, "meta_leituras_por_aula")))
     max_dias = max(1, int(cfg_num(cfg, "max_dias_sem_ver")))
@@ -1016,7 +1015,8 @@ def plano_do_dia():
     feitas_hoje = restante_inicio - restante  # leituras de hoje que contaram para a meta
     dias = (limite - h).days + 1
     fase = "leitura" if dias > 0 else "questoes"
-    meta_hoje = math.ceil(restante_inicio / dias) if fase == "leitura" and restante_inicio else 0
+    teto = max(1, int(cfg_num(cfg, "max_aulas_dia")))
+    meta_hoje = 0
 
     # ajustes do admin: trocas (aula sai e volta em ~10 dias), exclusões e inclusões (só hoje)
     adiadas, voltas, excluidas, substitutas, incluidas, ajustes_hoje = {}, {}, set(), [], [], []
@@ -1057,7 +1057,6 @@ def plano_do_dia():
                                           AjusteMeta.aula_id.in_(list(voltas))).all():
             voltas_de[aj.aula_id] = aj.data
     incluidas = [i for i in incluidas if i not in excluidas and est[i]["n_antes"] < alvo]
-    novas_min = max(0, int(cfg_num(cfg, "novas_por_dia")))
     obrig, novas_hoje = [], 0
     if fase == "leitura" and restante_inicio:
         # meta equilibrada, calculada com a situação do início do dia (não muda com as leituras de hoje)
@@ -1065,16 +1064,18 @@ def plano_do_dia():
             h, {a.id: est[a.id]["n_antes"] for a in aulas},
             {a.id: (est[a.id]["ultima_antes"].date() if est[a.id]["ultima_antes"] else None) for a in aulas},
             {k: v for k, v in adiadas.items() if adiada_em.get(k, h) < h},  # trocas de hoje não mudam a meta
-            alvo, max_dias, limite, novas_min)
-    if fase == "leitura" and incluidas:
-        meta_hoje += len(incluidas)
+            alvo, max_dias, limite, teto)
+    if fase == "leitura" and incluidas:  # incluída pelo admin ocupa uma vaga; nunca passa do teto
+        meta_hoje = min(teto, meta_hoje + len(incluidas))
+    novas_restantes = sum(1 for e in est.values() if e["n"] == 0)
 
     def dias_sem(a):
         u = est[a.id]["ultima"]
         return (h - u.date()).days if u else None
 
+    # enquanto o edital não fecha, aula parada é esperada (só 1 vaga de releitura por dia): sem alerta
     atrasadas = [a for a in aulas if 0 < est[a.id]["n"] < alvo and dias_sem(a) is not None and dias_sem(a) > max_dias
-                 and a.id not in adiadas]
+                 and a.id not in adiadas] if not novas_restantes else []
     atrasadas.sort(key=lambda a: -dias_sem(a))
 
     # última vez que cada matéria foi vista
@@ -1168,10 +1169,10 @@ def plano_do_dia():
             return (f"sem leitura há {d} dias" + (" — passou do limite!" if d > max_dias else "")
                     if d is not None else "releitura"), d is not None and d >= max_dias - 2
 
-        # 1) releituras que vencem: o mínimo para nenhuma aula passar de 10 dias sem leitura
+        # 1) releitura obrigatória (enquanto o edital não fecha: no máximo 1, só de aula parada há `max_dias`)
         for aid in obrig:
             a = por_id.get(aid)
-            if a in cands:
+            if len(fila) < vagas and a in cands:
                 por(a, *releitura(a))
         # foto do dia (feita pela regra equilibrada): as aulas escolhidas de manhã continuam as mesmas
         if snap_hoje and snap_hoje.meta_leituras is not None:
@@ -1180,7 +1181,20 @@ def plano_do_dia():
                 if len(fila) < vagas and a in cands:
                     m, u = motivo_de(a)
                     por(a, ("aula nova — " + m) if est[a.id]["n"] == 0 else m, u)
-        # 2) remarcadas (planejadas em outro dia e não lidas; trocadas que voltaram)
+        # 2) aulas novas (fechar o edital): primeiro as novas remarcadas, depois rodízio entre as matérias
+        novas_feitas = sum(1 for e in est.values() if e["n_antes"] == 0 and e["hoje"])
+        while len(fila) < vagas and novas_feitas + sum(1 for f in fila if f["vez"] == 1) < novas_hoje:
+            pool = [x for x in cands if est[x.id]["n"] == 0]
+            if not pool:
+                break
+            rem = [x for x in pool if x.id in pendentes]
+            if rem:
+                a = min(rem, key=lambda x: (pendentes[x.id], x.materia.ordem, x.ordem or 0))
+                por(a, "aula nova — " + motivo_de(a)[0], True)
+            else:
+                a = rodizio(pool)
+                por(a, "aula nova — " + motivo_rodizio(a), False)
+        # 3) remarcadas (planejadas em outro dia e não lidas; trocadas que voltaram)
         while len(fila) < vagas:
             atrasadas_plano = [a for a in cands if a.id in pendentes]
             if not atrasadas_plano:
@@ -1188,26 +1202,22 @@ def plano_do_dia():
             a = min(atrasadas_plano, key=lambda x: (pendentes[x.id], x.materia.ordem, x.ordem or 0))
             por(a, (f"trocada em {voltas_de[a.id].strftime('%d/%m')} — voltou à meta" if a.id in voltas_de
                     else f"planejada para {pendentes[a.id].strftime('%d/%m')} e não lida — remarcada"), True)
-        # 3) aulas novas: pelo menos `novas_por_dia` (contando as novas já lidas hoje)
-        novas_feitas = sum(1 for e in est.values() if e["n_antes"] == 0 and e["hoje"])
-        while len(fila) < vagas and novas_feitas + sum(1 for f in fila if f["vez"] == 1) < novas_hoje:
-            pool = [x for x in cands if est[x.id]["n"] == 0]
-            if not pool:
-                break
-            a = rodizio(pool)
-            por(a, "aula nova — " + motivo_rodizio(a), False)
-        # 4) o resto da meta: releituras pelo prazo (quem está há mais tempo sem leitura); depois, novas
+        # 4) o resto das vagas: releituras (quem está há mais tempo sem leitura; edital fechado), depois novas
         while len(fila) < vagas and cands:
             rel = [x for x in cands if est[x.id]["n"] > 0 and dias_sem(x)]
-            if rel:
+            if rel and not novas_restantes:
+                a = max(rel, key=lambda x: (dias_sem(x), -est[x.id]["n"]))
+                por(a, *releitura(a))
+            elif any(est[x.id]["n"] == 0 for x in cands):
+                a = rodizio([x for x in cands if est[x.id]["n"] == 0])
+                por(a, "aula nova — " + motivo_rodizio(a), False)
+            elif rel:
                 a = max(rel, key=lambda x: (dias_sem(x), -est[x.id]["n"]))
                 por(a, *releitura(a))
             else:
-                a = rodizio(cands)
-                por(a, ("aula nova — " if est[a.id]["n"] == 0 else "") + motivo_rodizio(a), False)
-        # segurança: aula que passaria do limite hoje entra mesmo acima da meta
-        for a in [x for x in cands if est[x.id]["n"] > 0 and dias_sem(x) is not None and dias_sem(x) >= max_dias]:
-            por(a, *releitura(a))
+                break
+        # teto: nunca mais que `max_aulas_dia` aulas no dia (contando as já lidas hoje)
+        del fila[max(0, teto - feitas_hoje):]
 
     # foto do plano do dia (uma vez por dia)
     if fase == "leitura" and aulas and esc and not snap_hoje:
@@ -1243,9 +1253,10 @@ def plano_do_dia():
         for f in fila:
             n1[f["aula"].id] += 1
             u1[f["aula"].id] = h
-        meta_amanha = carga_do_dia(h + timedelta(days=1), n1, u1, adiadas, alvo, max_dias, limite, novas_min)[0]
+        meta_amanha = carga_do_dia(h + timedelta(days=1), n1, u1, adiadas, alvo, max_dias, limite, teto)[0]
     return {"ritmo_vivo": ritmo_vivo, "meta_vivo": math.ceil(ritmo_vivo - 1e-9) if ritmo_vivo else 0,
-            "novas_hoje": novas_hoje, "releituras_hoje": max(0, meta_hoje - novas_hoje), "novas_min": novas_min,
+            "novas_hoje": novas_hoje, "releituras_hoje": max(0, meta_hoje - novas_hoje), "teto": teto,
+            "novas_restantes": novas_restantes, "capacidade": teto * max(dias, 0),
             "faltam_hoje": faltam_hoje,"alvo": alvo, "pendentes": pendentes, "adiadas": adiadas, "excluidas": excluidas,
             "ajustes_hoje": ajustes_hoje, "limite": limite, "dias": max(dias, 0), "fase": fase, "max_dias": max_dias,
             "restante": restante, "meta_hoje": meta_hoje,
@@ -1258,7 +1269,7 @@ def plano_do_dia():
 
 def projecao_leituras():
     """Simula, dia a dia até a data limite, quais aulas serão lidas, com as mesmas regras do plano:
-    meta = leituras que faltam ÷ dias restantes; rodízio de matérias; aulas perto do limite de dias primeiro.
+    até 3 aulas/dia, aulas novas primeiro (fechar o edital), depois releituras de quem está há mais tempo sem leitura.
     Retorna ({data: [(aula, vez, urgente)]}, {aula_id: data da próxima leitura prevista})."""
     p = plano_do_dia()
     h = hoje()
@@ -1285,11 +1296,11 @@ def projecao_leituras():
     adiadas = p["adiadas"]
     remarcar = [aid for aid, _ in sorted(p["pendentes"].items(), key=lambda kv: kv[1]) if aid not in fila_ids and aid in n]
     remarcar += [aid for aid, _ in sorted(adiadas.items(), key=lambda kv: kv[1]) if aid in n]
-    novas_min = max(0, int(cfg_num(configs(), "novas_por_dia")))
+    teto = p["teto"]
     d = h + timedelta(days=1)
     while d <= limite:
         cands = [i for i in n if n[i] < alvo and not (i in adiadas and d < adiadas[i])]
-        meta, obrig, novas = carga_do_dia(d, n, ult, adiadas, alvo, max_dias, limite, novas_min)
+        meta, obrig, novas = carga_do_dia(d, n, ult, adiadas, alvo, max_dias, limite, teto)
         if not meta or not cands:
             if not sum(max(0, alvo - n[i]) for i in n):
                 break
@@ -1314,30 +1325,68 @@ def projecao_leituras():
             return min((x for x in pool if por_id[x].materia_id == mid),
                        key=lambda x: (n[x], ult[x] or date.min, por_id[x].ordem or 0, x))
 
-        for i in obrig:  # 1) releituras que vencem
-            if i in cands:
+        for i in obrig:  # 1) releitura obrigatória (no máx. 1 enquanto o edital não fecha)
+            if len(escolhidas) < meta and i in cands:
                 pega(i)
-        while len(escolhidas) < meta:  # 2) remarcadas
+        while len(escolhidas) < meta and sum(1 for _, v, _ in escolhidas if v == 1) < novas:  # 2) novas
+            pool = [i for i in cands if n[i] == 0]
+            if not pool:
+                break
+            rem = [i for i in remarcar if i in pool]
+            if rem:
+                remarcar.remove(rem[0])
+            pega(rem[0] if rem else rodizio(pool))
+        while len(escolhidas) < meta:  # 3) remarcadas
             rem = [i for i in remarcar if i in cands]
             if not rem:
                 break
             remarcar.remove(rem[0])
             pega(rem[0])
-        while len(escolhidas) < meta and sum(1 for _, v, _ in escolhidas if v == 1) < novas:  # 3) novas
-            pool = [i for i in cands if n[i] == 0]
-            if not pool:
-                break
-            pega(rodizio(pool))
-        while len(escolhidas) < meta and cands:  # 4) resto: releituras pelo prazo, depois novas
+        while len(escolhidas) < meta and cands:  # 4) resto: novas (edital aberto) ou releituras pelo prazo
+            novas_pool = [i for i in cands if n[i] == 0]
             rel = [i for i in cands if n[i] > 0 and ult[i] and ult[i] < d]
-            pega(max(rel, key=lambda x: ((d - ult[x]).days, -n[x])) if rel else rodizio(cands))
-        for i in [x for x in cands if n[x] > 0 and ult[x] and (d - ult[x]).days >= max_dias]:
-            pega(i)  # segurança: não passa do limite
+            if novas_pool:
+                pega(rodizio(novas_pool))
+            elif rel:
+                pega(max(rel, key=lambda x: ((d - ult[x]).days, -n[x])))
+            else:
+                break
         seq = nonlocal_seq[0]
         if escolhidas:
             dias[d] = escolhidas
         d += timedelta(days=1)
     return dias, proxima
+
+
+def previsao_metas(p=None):
+    """Quando o edital fecha (última aula nova prevista) e quando todas as aulas chegam a 3x,
+    pela projeção do calendário (até 3 aulas/dia). Diz também quantas aulas não chegam a 3x até a data limite."""
+    p = p or plano_do_dia()
+    if p["fase"] != "leitura" or not p["total_aulas"]:
+        return None
+    previstas, _ = projecao_leituras()
+    n = {aid: e["n"] for aid, e in p["est"].items()}
+    fecha = None if p["novas_restantes"] else hoje()
+    fim = None
+    for d in sorted(previstas):
+        for a, vez, _ in previstas[d]:
+            n[a.id] = n.get(a.id, 0) + 1
+            if vez == 1:
+                fecha = d
+            fim = d
+    if not p["novas_restantes"]:
+        fecha = None  # já fechado
+    faltam = sum(1 for v in n.values() if v < p["alvo"])
+    return {"fecha_edital": fecha, "edital_fechado": not p["novas_restantes"], "fim_leituras": fim,
+            "nao_chegam": faltam, "viavel": p["restante"] <= p["capacidade"] and not faltam}
+
+
+def _previsao_segura(p):
+    try:
+        return previsao_metas(p)
+    except Exception as e:  # noqa: BLE001 — a previsão nunca derruba a página
+        app.logger.warning("previsao_metas: %s", e)
+        return None
 
 
 def dados_calendario():
@@ -1650,7 +1699,7 @@ def calcular_humor():
     if p["fase"] == "leitura" and p["total_aulas"]:
         if p["meta_hoje"] == 0:
             pts += 3
-            motivos.append((True, "Todas as aulas já foram lidas 5x"))
+            motivos.append((True, f"Todas as aulas já foram lidas {p['alvo']}x"))
         elif p["feitas_hoje"] >= p["meta_hoje"]:
             pts += 3
             motivos.append((True, f"Meta de leituras de hoje batida ({p['feitas_hoje']}/{p['meta_hoje']})"))
@@ -2233,7 +2282,8 @@ def index():
     return render_template("index.html", trilha=trilha, h=hm, xp=xp, nv=nivel(xp), ajuste=ajuste,
                            cadernos_admin=cadernos_admin,
                            hoje_str=f"{dias_sem[h0.weekday()]}, {h0.strftime('%d/%m')}",
-                           streak=ofensiva(), tot_aulas=tot_aulas, tot_lidas=tot_lidas)
+                           streak=ofensiva(), tot_aulas=tot_aulas, tot_lidas=tot_lidas,
+                           prev=_previsao_segura(hm["dia"]["plano"]))
 
 
 @app.post("/materia/nova")
@@ -3659,7 +3709,8 @@ def metas():
                "lendo": len(lendo), "lendo_claude": sum(1 for c in lendo if c.ia_provedor == "claude"),
                "erro": sum(1 for c in cads if c.ia_status == "erro"),
                "autorizar": [c for c in cads if c.ia_status == "autorizar"]}
-    return render_template("metas.html", h=calcular_humor(), p=plano_do_dia(), ia=ia_info)
+    p = plano_do_dia()
+    return render_template("metas.html", h=calcular_humor(), p=p, ia=ia_info, prev=_previsao_segura(p))
 
 
 def registrar_erro(e):
@@ -3706,11 +3757,27 @@ def zerar_fotos_de_hoje_v2():
     db.session.commit()
 
 
+def regra_tres_por_dia_v3():
+    """Uma vez (dez/2026): nova regra das metas — fechar o edital, ler cada aula pelo menos 3x e no máximo
+    3 aulas por dia. Quem estava com 5 leituras por aula passa para 3; as fotos de hoje são refeitas."""
+    if db.session.get(Config, "meta_3x3_v3"):
+        return
+    for c in Config.query.filter(Config.chave.like("%meta_leituras_por_aula")).all():
+        if (c.valor or "").strip() in ("5", "5.0"):
+            c.valor = "3"
+    for snap in MetaDia.query.execution_options(todos=True).filter(MetaDia.data == hoje()).all():
+        snap.meta_leituras = None
+        snap.planejadas_json = "[]"
+    db.session.add(Config(chave="meta_3x3_v3", valor=hoje().isoformat()))
+    db.session.commit()
+
+
 def _reparos_iniciais():
     """Reparos que dependem de funções definidas depois de init_db (roda uma vez, no carregamento)."""
     try:
         with app.app_context():
             zerar_fotos_de_hoje_v2()
+            regra_tres_por_dia_v3()
     except Exception as e:  # noqa: BLE001
         app.logger.warning("fotos v2: %s", e)
     try:

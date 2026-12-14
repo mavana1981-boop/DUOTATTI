@@ -45,9 +45,9 @@
     <section class="tut-passo" data-av="feliz" hidden>
       <div class="tut-topo"><img alt=""><div><div class="passo-n">Passo 3 de 5</div><h2>Meta de hoje: leituras</h2></div></div>
       <ul>
-        <li>Cada aula deve ser lida <b>{{ cfg.meta_leituras_por_aula }}x</b> até <b>{{ cfg.data_limite_leituras[8:10] }}/{{ cfg.data_limite_leituras[5:7] }}</b>. Os últimos dias antes da prova ficam para questões e descanso.</li>
+        <li>Cada aula deve ser lida pelo menos <b>{{ cfg.meta_leituras_por_aula }}x</b> até <b>{{ cfg.data_limite_leituras[8:10] }}/{{ cfg.data_limite_leituras[5:7] }}</b>. Os últimos dias antes da prova ficam para questões e descanso.</li>
         <li>Eu somo as leituras que faltam em <b>todas as matérias</b> e divido pelos dias restantes. Atrasou? A meta sobe. Adiantou? Ela desce.</li>
-        <li>A lista <b>Próximas leituras</b> tem as releituras que vencem (nenhuma aula fica mais de <b>{{ cfg.max_dias_sem_ver }} dias</b> sem leitura) e pelo menos <b>{{ cfg.novas_por_dia }}</b> aula(s) nova(s) por dia, intercalando as matérias.</li>
+        <li>A lista <b>Próximas leituras</b> tem no máximo <b>{{ cfg.max_aulas_dia }}</b> aulas por dia. Primeiro a gente <b>fecha o edital</b> (todas as aulas lidas uma vez, intercalando as matérias); depois vêm as releituras até cada aula chegar a {{ cfg.meta_leituras_por_aula }}x.</li>
       </ul>
     </section>
 

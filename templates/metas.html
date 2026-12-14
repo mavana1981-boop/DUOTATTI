@@ -12,16 +12,17 @@
     <label class="f">Data da prova</label>
     <input type="date" name="data_prova" value="{{ cfg.data_prova }}">
     <h2 style="margin:18px 0 0">Leituras</h2>
-    <label class="f">Quantas vezes ler cada aula</label>
+    <label class="f">Quantas vezes ler cada aula (mínimo)</label>
     <input type="number" name="meta_leituras_por_aula" min="1" max="20" value="{{ cfg.meta_leituras_por_aula }}">
     <label class="f">Terminar as leituras até</label>
     <input type="date" name="data_limite_leituras" value="{{ cfg.data_limite_leituras }}">
     <p class="hint">Os dias seguintes até a prova ficam para questões e descanso.</p>
-    <label class="f">Máximo de dias sem ver uma aula já iniciada</label>
+    <label class="f">Máximo de aulas por dia</label>
+    <input type="number" name="max_aulas_dia" min="1" max="10" value="{{ cfg.max_aulas_dia }}">
+    <p class="hint">A meta do dia nunca passa disso. Enquanto houver aula nova, as vagas vão para fechar o edital.</p>
+    <label class="f">Aula parada há quantos dias ganha 1 vaga de releitura</label>
     <input type="number" name="max_dias_sem_ver" min="2" max="60" value="{{ cfg.max_dias_sem_ver }}">
-    <label class="f">Mínimo de aulas novas por dia</label>
-    <input type="number" name="novas_por_dia" min="0" max="10" value="{{ cfg.novas_por_dia }}">
-    <p class="hint">Mais aulas novas por dia = termina antes, mas a meta diária sobe (cada aula iniciada precisa ser relida a cada {{ cfg.max_dias_sem_ver }} dias).</p>
+    <p class="hint">Enquanto o edital não fecha, no máximo 1 das vagas do dia vai para releitura.</p>
     <h2 style="margin:18px 0 0">Questões</h2>
     <label class="f">Meta de acerto (%)</label>
     <input type="number" name="meta_acerto" min="1" max="100" value="{{ cfg.meta_acerto }}">
@@ -83,7 +84,12 @@
     {% elif p.total_aulas %}
     <p style="margin-top:0">Faltam <b>{{ p.aulas_faltando }}</b> aula{{ '' if p.aulas_faltando == 1 else 's' }} e <b>{{ p.restante }}</b> leitura{{ '' if p.restante == 1 else 's' }} para ler cada aula {{ p.alvo }}x até <b>{{ p.limite.strftime('%d/%m') }}</b>
     ({{ p.dias }} dia{{ '' if p.dias == 1 else 's' }}, contando hoje). A meta é recalculada todo dia conforme o que você já leu.</p>
-    <p style="margin:0 0 16px"><b>Meta de hoje: {{ p.meta_hoje }} leitura{{ '' if p.meta_hoje == 1 else 's' }}</b> ({{ p.feitas_hoje }} feita{{ '' if p.feitas_hoje == 1 else 's' }}).</p>
+    <p style="margin:0 0 6px"><b>Meta de hoje: {{ p.meta_hoje }} leitura{{ '' if p.meta_hoje == 1 else 's' }}</b> ({{ p.feitas_hoje }} feita{{ '' if p.feitas_hoje == 1 else 's' }}) · teto de {{ p.teto }} por dia.</p>
+    {% if prev %}
+    <p style="margin:0 0 16px">{% if prev.edital_fechado %}<b>Edital fechado.</b>{% elif prev.fecha_edital %}Edital fecha em <b>{{ prev.fecha_edital.strftime('%d/%m') }}</b> ({{ p.novas_restantes }} aula{{ '' if p.novas_restantes == 1 else 's' }} nova{{ '' if p.novas_restantes == 1 else 's' }}).{% endif %}
+      {% if prev.viavel %}Todas as aulas chegam a {{ p.alvo }}x{% if prev.fim_leituras %} em <b>{{ prev.fim_leituras.strftime('%d/%m') }}</b>{% endif %}.
+      {% else %}<span style="color:var(--err)"><b>{{ prev.nao_chegam }}</b> aula{{ 's' if prev.nao_chegam != 1 }} não chega{{ 'm' if prev.nao_chegam != 1 }} a {{ p.alvo }}x até {{ p.limite.strftime('%d/%m') }} com {{ p.teto }} por dia.</span>{% endif %}</p>
+    {% endif %}
     {% else %}
     <p class="mut">Nenhuma aula cadastrada.</p>
     {% endif %}
@@ -94,11 +100,11 @@
       {% endfor %}
     </div>
     <ul style="padding-left:18px;margin:0;font-size:.92rem">
-      <li><b>Meta diária de leituras</b> = as releituras necessárias para nenhuma aula iniciada passar de {{ cfg.max_dias_sem_ver }} dias sem leitura (distribuídas por igual nos dias) + pelo menos {{ cfg.novas_por_dia }} aula(s) nova(s) por dia — e nunca menos que o que falta ÷ dias até {{ cfg.data_limite_leituras[8:10] }}/{{ cfg.data_limite_leituras[5:7] }}. O calendário usa a mesma regra.</li>
-      <li><b>Ordem da lista</b>: primeiro as releituras que vencem, depois as remarcadas, as aulas novas (intercalando as matérias) e, por fim, as releituras de quem está há mais tempo sem leitura.</li>
+      <li><b>Meta diária de leituras</b>: no máximo {{ cfg.max_aulas_dia }} aulas por dia. Prioridade 1: <b>fechar o edital</b> (ler todas as aulas pela 1ª vez); prioridade 2: cada aula lida pelo menos <b>{{ cfg.meta_leituras_por_aula }}x</b> até {{ cfg.data_limite_leituras[8:10] }}/{{ cfg.data_limite_leituras[5:7] }}. O calendário usa a mesma regra.</li>
+      <li><b>Ordem da lista</b>: enquanto houver aula nova, as vagas são de aulas novas (intercalando as matérias), com no máximo 1 releitura de aula parada há {{ cfg.max_dias_sem_ver }} dias ou mais. Com o edital fechado, todas as vagas são releituras de quem está há mais tempo sem leitura.</li>
       <li><b>Bateria diária</b>: {{ [60, cfg.meta_questoes_dia|int]|max }} questões no item do edital há mais tempo sem questões (de preferência um já lido).</li>
       <li><b>Radiante</b>: estudou hoje, bateu leituras e questões do dia e acerto ≥ {{ cfg.meta_acerto }}%.</li>
-      <li><b>Brava</b>: meta do dia longe, aulas paradas há mais de {{ cfg.max_dias_sem_ver }} dias ou acerto baixo.</li>
+      <li><b>Brava</b>: meta do dia longe, acerto baixo ou (com o edital já fechado) aulas paradas há mais de {{ cfg.max_dias_sem_ver }} dias.</li>
       <li><b>Furiosa</b>: 3 dias ou mais sem estudar.</li>
     </ul>
     <p style="margin-top:14px">Agora: <b>{{ h.titulo }}</b></p>
