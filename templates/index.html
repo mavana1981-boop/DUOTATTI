@@ -141,13 +141,16 @@ dialog.troca select{width:100%;padding:10px;border-radius:12px;border:2px solid 
   <div class="ritmo">
     <div><b>{{ p.meta_hoje }}</b><small>aula{{ '' if p.meta_hoje == 1 else 's' }} hoje</small></div>
     {% if p.dias > 1 %}
-    <p>Meta de hoje: <b>{{ p.releituras_hoje }}</b> releitura{{ '' if p.releituras_hoje == 1 else 's' }} (para nenhuma aula passar de {{ p.max_dias }} dias sem leitura){% if p.novas_hoje %} + <b>{{ p.novas_hoje }}</b> aula{{ '' if p.novas_hoje == 1 else 's' }} nova{{ '' if p.novas_hoje == 1 else 's' }}{% endif %} — é o mesmo número do calendário.
-      Amanhã: <b>{{ p.meta_amanha }}</b>. Faltam <b>{{ p.restante }}</b> leitura{{ '' if p.restante == 1 else 's' }} até <b>{{ p.limite.strftime('%d/%m') }}</b>
-      <span class="mut">(média mínima: {{ "%.2f"|format(p.ritmo_vivo)|replace('.', ',') }} leituras/dia)</span></p>
+    <p>{% if p.novas_restantes %}<b>Prioridade: fechar o edital.</b> Hoje: <b>{{ p.novas_hoje }}</b> aula{{ '' if p.novas_hoje == 1 else 's' }} nova{{ '' if p.novas_hoje == 1 else 's' }}{% if p.releituras_hoje %} + <b>{{ p.releituras_hoje }}</b> releitura (aula parada há {{ p.max_dias }} dias ou mais){% endif %}. Faltam <b>{{ p.novas_restantes }}</b> aula{{ '' if p.novas_restantes == 1 else 's' }} nova{{ '' if p.novas_restantes == 1 else 's' }}{% if prev and prev.fecha_edital %} — edital fecha em <b>{{ prev.fecha_edital.strftime('%d/%m') }}</b>{% endif %}.
+      {% else %}<b>Edital fechado!</b> Agora são <b>{{ p.meta_hoje }}</b> releitura{{ '' if p.meta_hoje == 1 else 's' }} por dia, de quem está há mais tempo sem leitura.{% endif %}
+      Máximo de <b>{{ p.teto }}</b> aulas por dia · cada aula pelo menos <b>{{ p.alvo }}x</b>{% if prev and prev.fim_leituras %} (previsto para <b>{{ prev.fim_leituras.strftime('%d/%m') }}</b>){% endif %}.</p>
     {% else %}
     <p>Hoje é o último dia de leituras: faltam <b>{{ p.faltam_hoje }}</b> para fechar a meta de hoje.</p>
     {% endif %}
   </div>
+  {% if prev and not prev.viavel %}
+  <div class="alerta"><b>Atenção:</b> com no máximo {{ p.teto }} aulas por dia, {{ prev.nao_chegam }} aula{{ 's' if prev.nao_chegam != 1 }} não chega{{ 'm' if prev.nao_chegam != 1 }} a {{ p.alvo }} leituras até {{ p.limite.strftime('%d/%m') }} (faltam {{ p.restante }} leituras para {{ p.capacidade }} vagas). {% if p.restante > p.capacidade %}Mesmo lendo {{ p.teto }} por dia sem pular, não cabe: só aumentando o máximo de aulas por dia (em Metas).{% else %}Cabe, mas sem folga: não dá para pular dias.{% endif %}</div>
+  {% endif %}
   {% set pl = [100, (100 * p.feitas_hoje / p.meta_hoje) if p.meta_hoje else 100]|min %}
   <div class="row" style="margin-top:10px"><b>Leituras de aula de hoje</b><span class="right mut"><b style="color:var(--ink)">{{ p.feitas_hoje }}</b>/{{ p.meta_hoje }}</span></div>
   <div class="bar azul" style="margin:6px 0 6px"><i style="width:{{ pl|round }}%"></i></div>
@@ -191,9 +194,9 @@ dialog.troca select{width:100%;padding:10px;border-radius:12px;border:2px solid 
     {% endfor %}
   </ol>
   {% elif p.meta_hoje and p.feitas_hoje > p.meta_hoje %}
-  <p style="font-weight:800;color:var(--ok)">Você leu {{ p.feitas_hoje - p.meta_hoje }} a mais que o planejado hoje! Reajustei o plano: amanhã são {{ p.meta_amanha }} leitura{{ "" if p.meta_amanha == 1 else "s" }}.</p>
+  <p style="font-weight:800;color:var(--ok)">Você leu {{ p.feitas_hoje - p.meta_hoje }} a mais que o planejado hoje! Isso adianta o calendário (amanhã continuam até {{ p.teto }} aulas).</p>
   {% elif p.meta_hoje and p.feitas_hoje >= p.meta_hoje %}
-  <p style="font-weight:800;color:var(--ok)">Leituras de hoje concluídas! Quer adiantar? Qualquer leitura extra diminui a meta dos próximos dias.</p>
+  <p style="font-weight:800;color:var(--ok)">Leituras de hoje concluídas! Quer adiantar? Leitura extra hoje adianta o calendário.</p>
   {% elif p.excluidas and p.meta_hoje %}
   <p class="mut" style="font-weight:800">As aulas que restavam para hoje foram tiradas da lista pelo administrador.</p>
   {% elif not p.meta_hoje %}
