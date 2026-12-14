@@ -67,6 +67,22 @@ dialog.troca select{width:100%;padding:10px;border-radius:12px;border:2px solid 
 .ed-item .anel span{width:60px;height:60px;font-size:1.15rem}
 .ed-item b{display:block;font-size:.98rem;font-weight:900;line-height:1.25}
 .ed-item small{color:var(--mut);font-weight:700;display:block;line-height:1.3}
+.jornada{margin-bottom:16px}
+.jornada .mapa{position:relative;margin:8px 0 4px}
+.jornada svg{width:100%;max-width:560px;height:auto;display:block;margin:0 auto}
+.jornada .estrada{fill:none;stroke:var(--soft);stroke-width:22;stroke-linecap:round;stroke-linejoin:round}
+.jornada .feito{fill:none;stroke:var(--ok);stroke-width:22;stroke-linecap:round;stroke-linejoin:round;transition:stroke-dashoffset 1.2s ease}
+.jornada .tracejado{fill:none;stroke:var(--card);stroke-width:2;stroke-dasharray:6 8;opacity:.8}
+.jornada .marco circle{stroke:var(--card);stroke-width:4}
+.jornada .marco text{font-weight:900;font-size:19px;fill:var(--ink);text-anchor:middle}
+.jornada .marco.ok circle{fill:var(--ok)}.jornada .marco.nao circle{fill:var(--line)}
+.jornada .frase{font-weight:800;font-size:1.02rem;margin:4px 0 2px}
+.jornada .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.jornada .chip{display:flex;align-items:center;gap:6px;font-size:.8rem;font-weight:800;border:2px solid var(--line);border-radius:999px;padding:3px 10px}
+.jornada .chip i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.jornada .chip.ok{border-color:var(--ok)}
+@media (prefers-reduced-motion:reduce){.jornada .feito{transition:none}}
+
 {% endblock %}
 {% block conteudo %}
 {% set s = h.dia %}{% set p = s.plano %}
@@ -100,6 +116,50 @@ dialog.troca select{width:100%;padding:10px;border-radius:12px;border:2px solid 
   <div class="stat"><small>Leituras ({{ p.alvo }}x cada aula)</small><b>{{ p.total_feito }}/{{ p.total_necessario }}</b>
     <small>{{ dias_prova if dias_prova is not none else '—' }} dias para a prova</small></div>
 </section>
+
+{% set ed_aulas = trilha|map(attribute=1)|map(attribute='aulas')|sum %}
+{% if ed_aulas %}
+{% set j_lidas = trilha|map(attribute=1)|map(attribute='aulas_lidas')|sum %}
+{% set j_pct = (100 * j_lidas / ed_aulas) %}
+{% set j_faltam = ed_aulas - j_lidas %}
+{% if j_faltam == 0 %}{% set frases = ["Edital fechado! A Tatti chegou ao topo — agora é revisar até cada aula chegar a " ~ p.alvo ~ "x.", "Você passou por todas as aulas do edital. Isso é coisa de quem vai ser aprovado!"] %}
+{% elif j_pct >= 75 %}{% set frases = ["Reta final! Dá para ver a bandeira daqui.", "Faltam só " ~ j_faltam ~ " aulas. Não tira o pé agora!", "Quem chega até aqui não desiste mais."] %}
+{% elif j_pct >= 50 %}{% set frases = ["Passou da metade! O caminho de volta já é maior que o de ida.", "Metade do edital vencida. Mantém as 3 aulas por dia que a bandeira chega.", "Cada aula nova é um passo a menos até a posse."] %}
+{% elif j_pct >= 25 %}{% set frases = ["Um quarto do caminho já foi. O ritmo está aparecendo!", "A Tatti já pegou o embalo. Bora para a metade!", "Constância vence talento: 3 aulas hoje e mais um trecho da trilha."] %}
+{% elif j_lidas %}{% set frases = ["A jornada começou! Cada aula lida empurra a Tatti para frente.", "Primeiros passos dados. O edital inteiro se fecha uma aula de cada vez.", "Começar é a parte mais difícil — e você já começou."] %}
+{% else %}{% set frases = ["A trilha está esperando: leia a primeira aula e a Tatti sai da largada!"] %}{% endif %}
+<section class="card jornada" id="jornada">
+  <div class="row"><h2 style="margin:0">Jornada da Tatti</h2>
+    <span class="tag right">{{ j_lidas }}/{{ ed_aulas }} aulas</span></div>
+  <div class="mapa">
+    <svg viewBox="0 -40 600 340" role="img" aria-label="Mapa do edital: {{ j_lidas }} de {{ ed_aulas }} aulas lidas, faltam {{ j_faltam }}">
+      {% set rota = "M40,262 H520 C585,262 585,182 520,182 H80 C15,182 15,102 80,102 H520 C585,102 585,30 520,30 H330" %}
+      <path class="estrada" d="{{ rota }}"/>
+      <path class="feito" id="j-feito" d="{{ rota }}" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100" data-p="{{ j_pct|round(1) }}"/>
+      <path class="tracejado" d="{{ rota }}"/>
+      {% for m, rot in [(25, '25%'), (50, 'Metade'), (75, '75%')] %}
+      <g class="marco {{ 'ok' if j_pct >= m else 'nao' }}" data-em="{{ m }}"><circle r="11"/><text dy="-20">{{ rot }}</text></g>
+      {% endfor %}
+      <g class="marco ok" data-em="0"><circle r="9"/><text dy="-18">Largada</text></g>
+      <g data-em="100" class="bandeira">
+        <line x1="0" y1="8" x2="0" y2="-34" stroke="var(--ink)" stroke-width="3"/>
+        <path d="M0,-34 L30,-26 L0,-17 Z" fill="{{ 'var(--ok)' if j_faltam == 0 else 'var(--err)' }}"/>
+        <text x="-8" y="26" text-anchor="end" font-weight="900" font-size="19" fill="var(--ink)">Edital fechado{% if prev and prev.fecha_edital and j_faltam %} · {{ prev.fecha_edital.strftime('%d/%m') }}{% endif %}</text>
+      </g>
+      <image id="j-tatti" href="{{ url_for('static', filename='avatar/' ~ h.humor ~ '.png') }}" width="86" height="86" x="-3" y="180"/>
+    </svg>
+  </div>
+  <p class="frase">{{ frases|random }}</p>
+  <p class="mut" style="margin:0;font-size:.9rem">
+    {% if j_faltam %}A Tatti já percorreu <b>{{ j_pct|round(0, 'floor')|int }}%</b> do edital. Faltam <b>{{ j_faltam }}</b> aula{{ '' if j_faltam == 1 else 's' }} nova{{ '' if j_faltam == 1 else 's' }}{% if prev and prev.fecha_edital %} — no ritmo de até {{ p.teto }} por dia, a bandeira chega em <b>{{ prev.fecha_edital.strftime('%d/%m') }}</b>{% endif %}.
+    {% else %}Agora a trilha é de revisão: cada aula até {{ p.alvo }}x.{% endif %}</p>
+  <div class="chips">
+    {% for m, st in trilha if st.aulas %}
+    <span class="chip {{ 'ok' if st.aulas_lidas == st.aulas }}" style="--c:{{ m.cor }}" title="{{ m.nome }}"><i></i>{{ m.nome.replace('Direito ', 'D. ').replace('Processual ', 'Proc. ').replace('Legislação interna do TJSP', 'Leg. TJSP').replace('Conhecimentos Gerais', 'Con. Gerais').replace('Língua Portuguesa', 'Português') }} {{ st.aulas_lidas }}/{{ st.aulas }}{{ ' ✓' if st.aulas_lidas == st.aulas }}</span>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 {% set ed_aulas = trilha|map(attribute=1)|map(attribute='aulas')|sum %}
 {% if ed_aulas %}
@@ -440,4 +500,16 @@ dialog.troca select{width:100%;padding:10px;border-radius:12px;border:2px solid 
 {% endblock %}
 {% block js %}
 {% include "_tutorial.html" %}
+<script>
+(function(){
+  var f=document.getElementById("j-feito");if(!f||!f.getTotalLength)return;
+  var L=f.getTotalLength(),p=Math.max(0,Math.min(100,parseFloat(f.dataset.p)||0));
+  function pt(pc){return f.getPointAtLength(L*pc/100)}
+  document.querySelectorAll("#jornada [data-em]").forEach(function(g){
+    var q=pt(+g.dataset.em);g.setAttribute("transform","translate("+q.x+","+q.y+")")});
+  var t=document.getElementById("j-tatti"),q=pt(p);
+  t.setAttribute("x",q.x-43);t.setAttribute("y",q.y-74);
+  requestAnimationFrame(function(){requestAnimationFrame(function(){f.setAttribute("stroke-dashoffset",100-p)})});
+})();
+</script>
 {% endblock %}
